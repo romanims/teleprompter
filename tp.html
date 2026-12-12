@@ -25,7 +25,6 @@
       font-weight: 600;
       line-height: 1.45;
       text-align: center;
-      transition: transform 0.1s ease;
     }
     .mirrored {
       transform: scaleX(-1);
@@ -41,29 +40,44 @@
     const channel = new BroadcastChannel('tp_sync_channel');
     const readerText = document.getElementById('readerText');
 
+    let currentState = {
+      text: '',
+      playing: false,
+      speed: 35,
+      fontSize: 48,
+      mirror: true,
+      progress: 0
+    };
+
     function getMaxScroll() {
       return Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
     }
 
-    function applyState(state) {
-      if (!state) return;
-      readerText.textContent = state.text || '';
-      readerText.style.fontSize = `${state.fontSize || 48}px`;
-      readerText.classList.toggle('mirrored', Boolean(state.mirror));
+    function applyVisualState(nextState) {
+      currentState = { ...currentState, ...nextState };
+      readerText.textContent = currentState.text || '';
+      readerText.style.fontSize = `${currentState.fontSize || 48}px`;
+      readerText.classList.toggle('mirrored', Boolean(currentState.mirror));
     }
 
     function applyProgress(progress) {
       const p = Math.min(1, Math.max(0, Number(progress) || 0));
-      window.scrollTo({ top: p * getMaxScroll(), behavior: 'instant' });
+      currentState.progress = p;
+      const max = getMaxScroll();
+      window.scrollTo(0, p * max);
     }
 
     channel.onmessage = (event) => {
-      const { type, state, progress } = event.data || {};
+      const { type, state } = event.data || {};
+      if (!state) return;
+
       if (type === 'FULL_SYNC') {
-        applyState(state);
-        applyProgress(state.progress);
+        applyVisualState(state);
+        requestAnimationFrame(() => applyProgress(state.progress));
       } else if (type === 'SYNC_PROGRESS') {
-        applyProgress(progress);
+        currentState.playing = Boolean(state.playing);
+        currentState.speed = Number(state.speed) || 0;
+        applyProgress(state.progress);
       }
     };
 
