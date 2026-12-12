@@ -93,6 +93,9 @@
       white-space: pre-wrap;
       font-weight: 600;
       color: #ffffff;
+      font-size: 48px;
+      line-height: 1.45;
+      min-height: 1em;
     }
     .marker {
       position: sticky;
@@ -186,7 +189,6 @@ E se você vir algo na prévia do TP para corrigir, clique com o botão direito 
     </div>
   </div>
 
-  <!-- Menu de contexto do Editor -->
   <div class="context-menu" id="editorContextMenu" role="menu">
     <button type="button" class="context-item" id="jumpToCursorBtn">
       <span>Ir para este ponto nos TPs</span>
@@ -198,7 +200,6 @@ E se você vir algo na prévia do TP para corrigir, clique com o botão direito 
     </button>
   </div>
 
-  <!-- Menu de contexto da Prévia do TP -->
   <div class="context-menu" id="previewContextMenu" role="menu">
     <button type="button" class="context-item" id="jumpToEditorBtn">
       <span>Ir para este ponto no editor</span>
@@ -236,19 +237,21 @@ E se você vir algo na prévia do TP para corrigir, clique com o botão direito 
     const jumpToEditorBtn = document.getElementById('jumpToEditorBtn');
 
     let state = {
-      text: scriptInput.value,
+      text: scriptInput ? scriptInput.value : '',
       playing: false,
-      speed: Number(speedInput.value),
-      fontSize: Number(fontInput.value),
-      mirror: mirrorToggle.checked,
+      speed: Number(speedInput ? speedInput.value : 35),
+      fontSize: Number(fontInput ? fontInput.value : 48),
+      mirror: Boolean(mirrorToggle && mirrorToggle.checked),
       progress: 0
     };
 
     function getMaxScroll() {
+      if (!operatorScroller) return 0;
       return Math.max(0, operatorScroller.scrollHeight - operatorScroller.clientHeight);
     }
 
     function updateStatus() {
+      if (!statusInfo || !operatorScroller) return;
       const max = getMaxScroll();
       const cur = Math.round(operatorScroller.scrollTop);
       const pct = Math.round(state.progress * 100);
@@ -256,15 +259,342 @@ E se você vir algo na prévia do TP para corrigir, clique com o botão direito 
     }
 
     function applyOperatorStyles() {
-      operatorText.textContent = state.text;
-      operatorText.style.fontSize = `${state.fontSize}px`;
+      if (!operatorText) return;
+      operatorText.textContent = state.text || '';
+      operatorText.style.fontSize = `${state.fontSize || 48}px`;
       operatorText.style.lineHeight = '1.45';
-      speedVal.textContent = state.speed;
-      fontVal.textContent = state.fontSize;
-      playBtn.textContent = state.playing ? 'Pausar (Espaço)' : 'Play (Espaço)';
+      if (speedVal) speedVal.textContent = state.speed;
+      if (fontVal) fontVal.textContent = state.fontSize;
+      if (playBtn) playBtn.textContent = state.playing ? 'Pausar (Espaço)' : 'Play (Espaço)';
       updateStatus();
     }
 
     function setOperatorScrollTop(nextTop, markProgrammatic = true) {
+      if (!operatorScroller) return;
       const max = getMaxScroll();
-      const clampedTop
+      const clampedTop = Math.min(max, Math.max(0, nextTop));
+      if (markProgrammatic) {
+        ignoreScrollUntil = performance.now() + 80;
+      }
+      operatorScroller.scrollTop = clampedTop;
+      state.progress = max > 0 ? clampedTop / max : 0;
+      updateStatus();
+    }
+
+    function broadcast(type = 'SYNC_STATE') {
+      syncSeq += 1;
+      try {
+        channel.postMessage({
+          type,
+          seq: syncSeq,
+          state: { ...state }
+        });
+      } catch (_) {}
+    }
+
+    function createMeasurer() {
+      const measurer = document.createElement('div');
+      const rectW = operatorText ? operatorText.getBoundingClientRect().width : 600;
+      const comp = operatorText ? getComputedStyle(operatorText) : null;
+      measurer.style.position = 'fixed';
+      measurer.style.visibility = 'hidden';
+      measurer.style.pointerEvents = 'none';
+      measurer.style.top = '-9999px';
+      measurer.style.left = '-9999px';
+      measurer.style.width = `${Math.max(200, rectW || 600)}px`;
+      measurer.style.fontFamily = comp ? comp.fontFamily : 'system-ui, sans-serif';
+      measurer.style.fontSize = `${state.fontSize || 48}px`;
+      measurer.style.fontWeight = '600';
+      measurer.style.lineHeight = '1.45';
+      measurer.style.whiteSpace = 'pre-wrap';
+      measurer.style.wordBreak = comp ? comp.wordBreak : 'break-word';
+      document.body.appendChild(measurer);
+      return measurer;
+    }
+
+    function measurePrefixHeight(charIndex, measurer) {
+      measurer.textContent = (state.text || '').slice(0, Math.max(0, charIndex));
+      return measurer.getBoundingClientRect().height;
+    }
+
+    function jumpToTextIndex(charIndex, autoPlay = false) {
+      try {
+        const measurer = createMeasurer();
+        const prefixHeight = measurePrefixHeight(charIndex, measurer);
+        document.body.removeChild(measurer);
+
+        const scrollerHeight = operatorScroller ? operatorScroller.clientHeight : 600;
+        const guideOffset = scrollerHeight * 0.4;
+        const topPadding = 24 + (spacerTop ? spacerTop.offsetHeight : 0);
+        const targetScrollTop = topPadding + prefixHeight - guideOffset;
+
+        state.playing = autoPlay;
+        applyOperatorStyles();
+        setOperatorScrollTop(targetScrollTop, true);
+        broadcast('FULL_SYNC');
+      } catch (err) {
+        console.error('jumpToTextIndex:', err);
+      }
+    }
+
+    function findCharIndexAtPreviewY(clientY) {
+      try {
+        if (!operatorText) return 0;
+        const textRect = operatorText.getBoundingClientRect();
+        const targetOffsetInText = Math.max(0, clientY - textRect.top);
+        const fullText = state.text || '';
+        if (!fullText.length) return 0;
+
+        const measurer = createMeasurer();
+        let low = 0;
+        let high = fullText.length;
+
+        while (low < high) {
+          const mid = Math.floor((low + high) / 2);
+          const h = measurePrefixHeight(mid, measurer);
+          if (h < targetOffsetInText) {
+            low = mid + 1;
+          } else {
+            high = mid;
+          }
+        }
+
+        document.body.removeChild(measurer);
+        return low;
+      } catch (_) {
+        return 0;
+      }
+    }
+
+    function jumpToEditorIndex(charIndex) {
+      try {
+        if (!scriptInput) return;
+        const idx = Math.min(scriptInput.value.length, Math.max(0, charIndex));
+        const computed = getComputedStyle(scriptInput);
+        const textBefore = scriptInput.value.slice(0, idx);
+
+        const mirror = document.createElement('div');
+        mirror.style.position = 'fixed';
+        mirror.style.visibility = 'hidden';
+        mirror.style.pointerEvents = 'none';
+        mirror.style.top = '-9999px';
+        mirror.style.left = '-9999px';
+        mirror.style.width = `${Math.max(100, scriptInput.clientWidth)}px`;
+        mirror.style.padding = computed.padding;
+        mirror.style.border = computed.border;
+        mirror.style.boxSizing = 'border-box';
+        mirror.style.fontFamily = computed.fontFamily;
+        mirror.style.fontSize = computed.fontSize;
+        mirror.style.fontWeight = computed.fontWeight;
+        mirror.style.lineHeight = computed.lineHeight;
+        mirror.style.letterSpacing = computed.letterSpacing;
+        mirror.style.whiteSpace = 'pre-wrap';
+        mirror.style.wordWrap = 'break-word';
+        mirror.style.overflowWrap = 'break-word';
+
+        const textNode = document.createTextNode(textBefore);
+        const caretMarker = document.createElement('span');
+        caretMarker.textContent = '\u200b';
+
+        mirror.appendChild(textNode);
+        mirror.appendChild(caretMarker);
+        document.body.appendChild(mirror);
+
+        const caretTopInMirror = caretMarker.offsetTop;
+        document.body.removeChild(mirror);
+
+        scriptInput.focus();
+        scriptInput.setSelectionRange(idx, idx);
+
+        const targetScrollTop = Math.max(
+          0,
+          caretTopInMirror - scriptInput.clientHeight * 0.35
+        );
+        scriptInput.scrollTop = targetScrollTop;
+      } catch (err) {
+        console.error('jumpToEditorIndex:', err);
+      }
+    }
+
+    function hideContextMenus() {
+      if (editorContextMenu) editorContextMenu.classList.remove('open');
+      if (previewContextMenu) previewContextMenu.classList.remove('open');
+    }
+
+    function positionMenu(menuEl, clientX, clientY) {
+      if (!menuEl) return;
+      const menuWidth = 255;
+      const x = Math.min(window.innerWidth - menuWidth - 8, clientX);
+      const y = Math.min(window.innerHeight - 90 - 8, clientY);
+      menuEl.style.left = `${Math.max(8, x)}px`;
+      menuEl.style.top = `${Math.max(8, y)}px`;
+      menuEl.classList.add('open');
+    }
+
+    if (scriptInput) {
+      scriptInput.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        hideContextMenus();
+        savedCursorIndex = scriptInput.selectionStart ?? 0;
+        positionMenu(editorContextMenu, e.clientX, e.clientY);
+      });
+
+      scriptInput.addEventListener('input', () => {
+        state.text = scriptInput.value;
+        applyOperatorStyles();
+        setOperatorScrollTop(state.progress * getMaxScroll(), true);
+        broadcast('FULL_SYNC');
+      });
+    }
+
+    if (operatorScroller) {
+      operatorScroller.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        hideContextMenus();
+        savedPreviewTargetIndex = findCharIndexAtPreviewY(e.clientY);
+        positionMenu(previewContextMenu, e.clientX, e.clientY);
+      });
+
+      operatorScroller.addEventListener('scroll', () => {
+        if (performance.now() < ignoreScrollUntil) return;
+        const max = getMaxScroll();
+        state.progress = max > 0 ? operatorScroller.scrollTop / max : 0;
+        updateStatus();
+        broadcast('SYNC_STATE');
+      }, { passive: true });
+    }
+
+    if (jumpToCursorBtn) {
+      jumpToCursorBtn.addEventListener('click', () => {
+        hideContextMenus();
+        jumpToTextIndex(savedCursorIndex, false);
+      });
+    }
+
+    if (jumpAndPlayBtn) {
+      jumpAndPlayBtn.addEventListener('click', () => {
+        hideContextMenus();
+        jumpToTextIndex(savedCursorIndex, true);
+      });
+    }
+
+    if (jumpToEditorBtn) {
+      jumpToEditorBtn.addEventListener('click', () => {
+        hideContextMenus();
+        jumpToEditorIndex(savedPreviewTargetIndex);
+      });
+    }
+
+    document.addEventListener('click', (e) => {
+      const inEditorMenu = editorContextMenu && editorContextMenu.contains(e.target);
+      const inPreviewMenu = previewContextMenu && previewContextMenu.contains(e.target);
+      if (!inEditorMenu && !inPreviewMenu) {
+        hideContextMenus();
+      }
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        hideContextMenus();
+        return;
+      }
+      if (document.activeElement === scriptInput) return;
+      if (e.code === 'Space') {
+        e.preventDefault();
+        togglePlay();
+      }
+    });
+
+    if (openTpBtn) {
+      openTpBtn.addEventListener('click', () => {
+        if (!tpWindow || tpWindow.closed) {
+          tpWindow = window.open('tp.html', 'TeleprompterReader', 'width=1024,height=768');
+        } else {
+          tpWindow.focus();
+        }
+        setTimeout(() => broadcast('FULL_SYNC'), 200);
+        setTimeout(() => broadcast('FULL_SYNC'), 600);
+      });
+    }
+
+    if (speedInput) {
+      speedInput.addEventListener('input', () => {
+        state.speed = Number(speedInput.value);
+        applyOperatorStyles();
+        broadcast('SYNC_STATE');
+      });
+    }
+
+    if (fontInput) {
+      fontInput.addEventListener('input', () => {
+        state.fontSize = Number(fontInput.value);
+        applyOperatorStyles();
+        setOperatorScrollTop(state.progress * getMaxScroll(), true);
+        broadcast('FULL_SYNC');
+      });
+    }
+
+    if (mirrorToggle) {
+      mirrorToggle.addEventListener('change', () => {
+        state.mirror = mirrorToggle.checked;
+        broadcast('SYNC_STATE');
+      });
+    }
+
+    function togglePlay() {
+      state.playing = !state.playing;
+      applyOperatorStyles();
+      broadcast('SYNC_STATE');
+    }
+
+    if (playBtn) {
+      playBtn.addEventListener('click', togglePlay);
+    }
+
+    if (resetBtn) {
+      resetBtn.addEventListener('click', () => {
+        state.playing = false;
+        applyOperatorStyles();
+        setOperatorScrollTop(0, true);
+        broadcast('FULL_SYNC');
+      });
+    }
+
+    channel.onmessage = (event) => {
+      if (event.data?.type === 'REQUEST_SYNC') {
+        broadcast('FULL_SYNC');
+      }
+    };
+
+    let lastTime = null;
+    let lastBroadcastTime = 0;
+
+    function tick(now) {
+      if (lastTime !== null && state.playing) {
+        const dt = (now - lastTime) / 1000;
+        const max = getMaxScroll();
+        if (max > 0) {
+          const nextTop = Math.min(max, operatorScroller.scrollTop + state.speed * dt);
+          setOperatorScrollTop(nextTop, true);
+
+          if (now - lastBroadcastTime >= 30) {
+            broadcast('SYNC_STATE');
+            lastBroadcastTime = now;
+          }
+
+          if (state.progress >= 1) {
+            state.playing = false;
+            applyOperatorStyles();
+            broadcast('FULL_SYNC');
+          }
+        }
+      }
+      lastTime = now;
+      requestAnimationFrame(tick);
+    }
+
+    applyOperatorStyles();
+    requestAnimationFrame(tick);
+  </script>
+</body>
+</html>
