@@ -102,6 +102,46 @@
       pointer-events: none;
       z-index: 2;
     }
+    .hint {
+      font-size: 11px;
+      color: #94a3b8;
+    }
+    /* Menu de contexto customizado */
+    .context-menu {
+      position: fixed;
+      z-index: 9999;
+      background: #1f232b;
+      border: 1px solid #3c414f;
+      border-radius: 8px;
+      box-shadow: 0 10px 25px rgba(0, 0, 0, 0.45);
+      padding: 6px;
+      min-width: 230px;
+      display: none;
+    }
+    .context-menu.open {
+      display: block;
+    }
+    .context-item {
+      width: 100%;
+      text-align: left;
+      background: transparent;
+      border: none;
+      color: #f8fafc;
+      padding: 8px 10px;
+      border-radius: 6px;
+      font-size: 13px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .context-item:hover {
+      background: #2563eb;
+    }
+    .context-item small {
+      color: #cbd5e1;
+      font-size: 11px;
+    }
   </style>
 </head>
 <body>
@@ -125,6 +165,7 @@
       Espelhar Tela do TP
     </label>
 
+    <span class="hint">Botão direito no editor para pular ao trecho</span>
     <span class="status" id="statusInfo">0% | scroll: 0/0</span>
   </div>
 
@@ -133,16 +174,28 @@
 
 Na outra janela, o texto aparece espelhado para uso no vidro do teleprompter.
 
-Tudo o que você fizer aqui — play, pause, acelerar, voltar ao topo ou rolar com o mouse — deve aparecer na tela do leitor.
+Se precisar editar uma frase no meio da gravação, corrija o texto aqui à esquerda, clique com o botão direito no ponto desejado e escolha "Ir para este ponto nos TPs".
 
-Cole um texto longo aqui para testar bem a rolagem para frente, para trás e em diferentes velocidades.</textarea>
+Assim você evita voltar por engano e retoma a gravação exatamente daquela linha.</textarea>
 
     <div class="monitor-preview" id="operatorScroller">
       <div class="marker"></div>
-      <div class="monitor-spacer-top"></div>
+      <div class="monitor-spacer-top" id="spacerTop"></div>
       <div class="monitor-text" id="operatorText"></div>
       <div class="monitor-spacer-bottom"></div>
     </div>
+  </div>
+
+  <!-- Menu de contexto customizado -->
+  <div class="context-menu" id="editorContextMenu" role="menu">
+    <button type="button" class="context-item" id="jumpToCursorBtn">
+      <span>Ir para este ponto nos TPs</span>
+      <small>Pausado</small>
+    </button>
+    <button type="button" class="context-item" id="jumpAndPlayBtn">
+      <span>Ir para este ponto e dar Play</span>
+      <small>▶</small>
+    </button>
   </div>
 
   <script>
@@ -150,10 +203,12 @@ Cole um texto longo aqui para testar bem a rolagem para frente, para trás e em 
     let tpWindow = null;
     let ignoreScrollUntil = 0;
     let syncSeq = 0;
+    let savedCursorIndex = 0;
 
     const scriptInput = document.getElementById('scriptInput');
     const operatorText = document.getElementById('operatorText');
     const operatorScroller = document.getElementById('operatorScroller');
+    const spacerTop = document.getElementById('spacerTop');
     const openTpBtn = document.getElementById('openTpBtn');
     const playBtn = document.getElementById('playBtn');
     const resetBtn = document.getElementById('resetBtn');
@@ -163,6 +218,10 @@ Cole um texto longo aqui para testar bem a rolagem para frente, para trás e em 
     const speedVal = document.getElementById('speedVal');
     const fontVal = document.getElementById('fontVal');
     const statusInfo = document.getElementById('statusInfo');
+
+    const contextMenu = document.getElementById('editorContextMenu');
+    const jumpToCursorBtn = document.getElementById('jumpToCursorBtn');
+    const jumpAndPlayBtn = document.getElementById('jumpAndPlayBtn');
 
     let state = {
       text: scriptInput.value,
@@ -213,6 +272,87 @@ Cole um texto longo aqui para testar bem a rolagem para frente, para trás e em 
         state: { ...state }
       });
     }
+
+    // Mede a altura exata até o índice do cursor usando um clone invisível com as mesmas dimensões da prévia
+    function jumpToTextIndex(charIndex, autoPlay = false) {
+      const prefixText = state.text.slice(0, Math.max(0, charIndex));
+
+      const measurer = document.createElement('div');
+      measurer.style.position = 'fixed';
+      measurer.style.visibility = 'hidden';
+      measurer.style.pointerEvents = 'none';
+      measurer.style.top = '-9999px';
+      measurer.style.left = '-9999px';
+      measurer.style.width = `${operatorText.getBoundingClientRect().width}px`;
+      measurer.style.fontFamily = getComputedStyle(operatorText).fontFamily;
+      measurer.style.fontSize = `${state.fontSize}px`;
+      measurer.style.fontWeight = '600';
+      measurer.style.lineHeight = '1.45';
+      measurer.style.whiteSpace = 'pre-wrap';
+      measurer.style.wordBreak = getComputedStyle(operatorText).wordBreak;
+      measurer.textContent = prefixText;
+
+      document.body.appendChild(measurer);
+      const prefixHeight = measurer.getBoundingClientRect().height;
+      document.body.removeChild(measurer);
+
+      const scrollerHeight = operatorScroller.clientHeight;
+      const guideOffset = scrollerHeight * 0.4;
+      const topPadding = 24 + spacerTop.offsetHeight;
+      const targetScrollTop = topPadding + prefixHeight - guideOffset;
+
+      state.playing = autoPlay;
+      applyOperatorStyles();
+      setOperatorScrollTop(targetScrollTop, true);
+      broadcast('FULL_SYNC');
+    }
+
+    function hideContextMenu() {
+      contextMenu.classList.remove('open');
+    }
+
+    // Abre o menu customizado ao clicar com o botão direito no textarea
+    scriptInput.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      savedCursorIndex = scriptInput.selectionStart ?? 0;
+
+      const menuWidth = 240;
+      const menuHeight = 84;
+      const x = Math.min(window.innerWidth - menuWidth - 8, e.clientX);
+      const y = Math.min(window.innerHeight - menuHeight - 8, e.clientY);
+
+      contextMenu.style.left = `${Math.max(8, x)}px`;
+      contextMenu.style.top = `${Math.max(8, y)}px`;
+      contextMenu.classList.add('open');
+    });
+
+    jumpToCursorBtn.addEventListener('click', () => {
+      hideContextMenu();
+      jumpToTextIndex(savedCursorIndex, false);
+    });
+
+    jumpAndPlayBtn.addEventListener('click', () => {
+      hideContextMenu();
+      jumpToTextIndex(savedCursorIndex, true);
+    });
+
+    document.addEventListener('click', (e) => {
+      if (!contextMenu.contains(e.target)) {
+        hideContextMenu();
+      }
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        hideContextMenu();
+        return;
+      }
+      if (document.activeElement === scriptInput) return;
+      if (e.code === 'Space') {
+        e.preventDefault();
+        togglePlay();
+      }
+    });
 
     openTpBtn.addEventListener('click', () => {
       if (!tpWindow || tpWindow.closed) {
@@ -271,14 +411,6 @@ Cole um texto longo aqui para testar bem a rolagem para frente, para trás e em 
       updateStatus();
       broadcast('SYNC_STATE');
     }, { passive: true });
-
-    document.addEventListener('keydown', (e) => {
-      if (document.activeElement === scriptInput) return;
-      if (e.code === 'Space') {
-        e.preventDefault();
-        togglePlay();
-      }
-    });
 
     channel.onmessage = (event) => {
       if (event.data?.type === 'REQUEST_SYNC') {
