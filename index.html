@@ -115,7 +115,7 @@
       border-radius: 8px;
       box-shadow: 0 10px 25px rgba(0, 0, 0, 0.45);
       padding: 6px;
-      min-width: 230px;
+      min-width: 250px;
       display: none;
     }
     .context-menu.open {
@@ -165,7 +165,7 @@
       Espelhar Tela do TP
     </label>
 
-    <span class="hint">Botão direito no editor para pular ao trecho</span>
+    <span class="hint">Botão direito no editor ou na prévia do TP</span>
     <span class="status" id="statusInfo">0% | scroll: 0/0</span>
   </div>
 
@@ -176,7 +176,7 @@ Na outra janela, o texto aparece espelhado para uso no vidro do teleprompter.
 
 Se precisar editar uma frase no meio da gravação, corrija o texto aqui à esquerda, clique com o botão direito no ponto desejado e escolha "Ir para este ponto nos TPs".
 
-Assim você evita voltar por engano e retoma a gravação exatamente daquela linha.</textarea>
+E se você vir algo na prévia do TP para corrigir, clique com o botão direito na prévia e vá direto para aquele ponto no editor de texto.</textarea>
 
     <div class="monitor-preview" id="operatorScroller">
       <div class="marker" aria-hidden="true"></div>
@@ -186,6 +186,7 @@ Assim você evita voltar por engano e retoma a gravação exatamente daquela lin
     </div>
   </div>
 
+  <!-- Menu de contexto do Editor -->
   <div class="context-menu" id="editorContextMenu" role="menu">
     <button type="button" class="context-item" id="jumpToCursorBtn">
       <span>Ir para este ponto nos TPs</span>
@@ -197,12 +198,21 @@ Assim você evita voltar por engano e retoma a gravação exatamente daquela lin
     </button>
   </div>
 
+  <!-- Menu de contexto da Prévia do TP -->
+  <div class="context-menu" id="previewContextMenu" role="menu">
+    <button type="button" class="context-item" id="jumpToEditorBtn">
+      <span>Ir para este ponto no editor</span>
+      <small>Editar</small>
+    </button>
+  </div>
+
   <script>
     const channel = new BroadcastChannel('tp_sync_channel');
     let tpWindow = null;
     let ignoreScrollUntil = 0;
     let syncSeq = 0;
     let savedCursorIndex = 0;
+    let savedPreviewTargetIndex = 0;
 
     const scriptInput = document.getElementById('scriptInput');
     const operatorText = document.getElementById('operatorText');
@@ -218,9 +228,12 @@ Assim você evita voltar por engano e retoma a gravação exatamente daquela lin
     const fontVal = document.getElementById('fontVal');
     const statusInfo = document.getElementById('statusInfo');
 
-    const contextMenu = document.getElementById('editorContextMenu');
+    const editorContextMenu = document.getElementById('editorContextMenu');
     const jumpToCursorBtn = document.getElementById('jumpToCursorBtn');
     const jumpAndPlayBtn = document.getElementById('jumpAndPlayBtn');
+
+    const previewContextMenu = document.getElementById('previewContextMenu');
+    const jumpToEditorBtn = document.getElementById('jumpToEditorBtn');
 
     let state = {
       text: scriptInput.value,
@@ -272,9 +285,7 @@ Assim você evita voltar por engano e retoma a gravação exatamente daquela lin
       });
     }
 
-    function jumpToTextIndex(charIndex, autoPlay = false) {
-      const prefixText = state.text.slice(0, Math.max(0, charIndex));
-
+    function createMeasurer() {
       const measurer = document.createElement('div');
       measurer.style.position = 'fixed';
       measurer.style.visibility = 'hidden';
@@ -288,10 +299,19 @@ Assim você evita voltar por engano e retoma a gravação exatamente daquela lin
       measurer.style.lineHeight = '1.45';
       measurer.style.whiteSpace = 'pre-wrap';
       measurer.style.wordBreak = getComputedStyle(operatorText).wordBreak;
-      measurer.textContent = prefixText;
-
       document.body.appendChild(measurer);
-      const prefixHeight = measurer.getBoundingClientRect().height;
+      return measurer;
+    }
+
+    function measurePrefixHeight(charIndex, measurer) {
+      measurer.textContent = state.text.slice(0, Math.max(0, charIndex));
+      return measurer.getBoundingClientRect().height;
+    }
+
+    // Editor -> TPs
+    function jumpToTextIndex(charIndex, autoPlay = false) {
+      const measurer = createMeasurer();
+      const prefixHeight = measurePrefixHeight(charIndex, measurer);
       document.body.removeChild(measurer);
 
       const scrollerHeight = operatorScroller.clientHeight;
@@ -305,43 +325,97 @@ Assim você evita voltar por engano e retoma a gravação exatamente daquela lin
       broadcast('FULL_SYNC');
     }
 
-    function hideContextMenu() {
-      contextMenu.classList.remove('open');
+    // Prévia do TP -> Editor de texto
+    function findCharIndexAtPreviewY(clientY) {
+      const textRect = operatorText.getBoundingClientRect();
+      const targetOffsetInText = Math.max(0, clientY - textRect.top);
+      const fullText = state.text || '';
+      if (!fullText.length) return 0;
+
+      const measurer = createMeasurer();
+      let low = 0;
+      let high = fullText.length;
+
+      while (low < high) {
+        const mid = Math.floor((low + high) / 2);
+        const h = measurePrefixHeight(mid, measurer);
+        if (h < targetOffsetInText) {
+          low = mid + 1;
+        } else {
+          high = mid;
+        }
+      }
+
+      document.body.removeChild(measurer);
+      return low;
+    }
+
+    function jumpToEditorIndex(charIndex) {
+      const idx = Math.min(scriptInput.value.length, Math.max(0, charIndex));
+      scriptInput.focus();
+      scriptInput.setSelectionRange(idx, idx);
+
+      const textBefore = scriptInput.value.slice(0, idx);
+      const lineNumber = textBefore.split('\n').length - 1;
+      const computed = getComputedStyle(scriptInput);
+      const lineHeight = parseFloat(computed.lineHeight) || 22.5;
+      const targetScrollTop = Math.max(0, lineNumber * lineHeight - scriptInput.clientHeight * 0.35);
+      scriptInput.scrollTop = targetScrollTop;
+    }
+
+    function hideContextMenus() {
+      editorContextMenu.classList.remove('open');
+      previewContextMenu.classList.remove('open');
+    }
+
+    function positionMenu(menuEl, clientX, clientY) {
+      const menuWidth = 255;
+      const menuHeight = 90;
+      const x = Math.min(window.innerWidth - menuWidth - 8, clientX);
+      const y = Math.min(window.innerHeight - menuHeight - 8, clientY);
+      menuEl.style.left = `${Math.max(8, x)}px`;
+      menuEl.style.top = `${Math.max(8, y)}px`;
+      menuEl.classList.add('open');
     }
 
     scriptInput.addEventListener('contextmenu', (e) => {
       e.preventDefault();
+      hideContextMenus();
       savedCursorIndex = scriptInput.selectionStart ?? 0;
+      positionMenu(editorContextMenu, e.clientX, e.clientY);
+    });
 
-      const menuWidth = 240;
-      const menuHeight = 84;
-      const x = Math.min(window.innerWidth - menuWidth - 8, e.clientX);
-      const y = Math.min(window.innerHeight - menuHeight - 8, e.clientY);
-
-      contextMenu.style.left = `${Math.max(8, x)}px`;
-      contextMenu.style.top = `${Math.max(8, y)}px`;
-      contextMenu.classList.add('open');
+    operatorScroller.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      hideContextMenus();
+      savedPreviewTargetIndex = findCharIndexAtPreviewY(e.clientY);
+      positionMenu(previewContextMenu, e.clientX, e.clientY);
     });
 
     jumpToCursorBtn.addEventListener('click', () => {
-      hideContextMenu();
+      hideContextMenus();
       jumpToTextIndex(savedCursorIndex, false);
     });
 
     jumpAndPlayBtn.addEventListener('click', () => {
-      hideContextMenu();
+      hideContextMenus();
       jumpToTextIndex(savedCursorIndex, true);
     });
 
+    jumpToEditorBtn.addEventListener('click', () => {
+      hideContextMenus();
+      jumpToEditorIndex(savedPreviewTargetIndex);
+    });
+
     document.addEventListener('click', (e) => {
-      if (!contextMenu.contains(e.target)) {
-        hideContextMenu();
+      if (!editorContextMenu.contains(e.target) && !previewContextMenu.contains(e.target)) {
+        hideContextMenus();
       }
     });
 
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
-        hideContextMenu();
+        hideContextMenus();
         return;
       }
       if (document.activeElement === scriptInput) return;
