@@ -16,6 +16,17 @@
       overflow-y: auto;
       font-family: system-ui, -apple-system, sans-serif;
     }
+    .marker {
+      position: fixed;
+      top: 40vh;
+      left: 0;
+      right: 0;
+      height: 3px;
+      background: rgba(239, 68, 68, 0.9);
+      box-shadow: 0 0 10px rgba(239, 68, 68, 0.75);
+      pointer-events: none;
+      z-index: 10;
+    }
     .reader-stage {
       min-height: 100vh;
       padding: 40vh 8vw 60vh 8vw;
@@ -32,6 +43,8 @@
   </style>
 </head>
 <body>
+  <div class="marker" aria-hidden="true"></div>
+
   <div class="reader-stage" id="readerStage">
     <div class="reader-text mirrored" id="readerText"></div>
   </div>
