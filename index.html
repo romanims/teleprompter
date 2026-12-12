@@ -149,6 +149,7 @@ Continue escrevendo ou colando um texto maior para testar a rolagem contínua en
     const channel = new BroadcastChannel('tp_sync_channel');
     let tpWindow = null;
     let ignoreNextScrollEvent = false;
+    let syncSeq = 0;
 
     const scriptInput = document.getElementById('scriptInput');
     const operatorText = document.getElementById('operatorText');
@@ -169,8 +170,7 @@ Continue escrevendo ou colando um texto maior para testar a rolagem contínua en
       speed: Number(speedInput.value),
       fontSize: Number(fontInput.value),
       mirror: mirrorToggle.checked,
-      progress: 0,
-      updatedAt: performance.now()
+      progress: 0
     };
 
     function getMaxScroll() {
@@ -200,15 +200,19 @@ Continue escrevendo ou colando um texto maior para testar a rolagem contínua en
       const max = getMaxScroll();
       ignoreNextScrollEvent = true;
       operatorScroller.scrollTop = clamped * max;
-      setTimeout(() => {
+      requestAnimationFrame(() => {
         ignoreNextScrollEvent = false;
-      }, 0);
+      });
       updateStatus();
     }
 
     function broadcast(type) {
-      state.updatedAt = performance.now();
-      channel.postMessage({ type, state: { ...state } });
+      syncSeq += 1;
+      channel.postMessage({
+        type,
+        seq: syncSeq,
+        state: { ...state }
+      });
     }
 
     openTpBtn.addEventListener('click', () => {
@@ -292,9 +296,9 @@ Continue escrevendo ou colando um texto maior para testar a rolagem contínua en
           const nextTop = Math.min(max, operatorScroller.scrollTop + state.speed * dt);
           ignoreNextScrollEvent = true;
           operatorScroller.scrollTop = nextTop;
-          setTimeout(() => {
+          requestAnimationFrame(() => {
             ignoreNextScrollEvent = false;
-          }, 0);
+          });
 
           state.progress = nextTop / max;
           updateStatus();
