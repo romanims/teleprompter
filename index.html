@@ -93,7 +93,7 @@
 <body>
   <div class="toolbar">
     <button class="primary" id="openTpBtn">Abrir Tela do TP</button>
-    <button id="playBtn">Play / Pause (Espaço)</button>
+    <button id="playBtn">Play (Espaço)</button>
     <button id="resetBtn">Voltar ao Topo</button>
 
     <label>
@@ -128,6 +128,7 @@ Use a barra de espaço para iniciar ou pausar a rolagem, e ajuste a velocidade o
   <script>
     const channel = new BroadcastChannel('tp_sync_channel');
     let tpWindow = null;
+    let isProgrammaticScroll = false;
 
     const scriptInput = document.getElementById('scriptInput');
     const operatorText = document.getElementById('operatorText');
@@ -159,18 +160,22 @@ Use a barra de espaço para iniciar ou pausar a rolagem, e ajuste a velocidade o
       playBtn.textContent = state.playing ? 'Pausar (Espaço)' : 'Play (Espaço)';
     }
 
-    function broadcast(type, extra = {}) {
-      channel.postMessage({ type, state, ...extra });
+    function broadcast(type) {
+      channel.postMessage({ type, state: { ...state } });
     }
 
     function getMaxScroll(el) {
       return Math.max(0, el.scrollHeight - el.clientHeight);
     }
 
-    function setProgressFromOperator(progress) {
-      state.progress = Math.min(1, Math.max(0, progress));
-      operatorScroller.scrollTop = state.progress * getMaxScroll(operatorScroller);
-      broadcast('SYNC_PROGRESS', { progress: state.progress });
+    function setOperatorScrollByProgress(progress) {
+      const clamped = Math.min(1, Math.max(0, progress));
+      state.progress = clamped;
+      isProgrammaticScroll = true;
+      operatorScroller.scrollTop = clamped * getMaxScroll(operatorScroller);
+      requestAnimationFrame(() => {
+        isProgrammaticScroll = false;
+      });
     }
 
     openTpBtn.addEventListener('click', () => {
@@ -179,7 +184,8 @@ Use a barra de espaço para iniciar ou pausar a rolagem, e ajuste a velocidade o
       } else {
         tpWindow.focus();
       }
-      setTimeout(() => broadcast('FULL_SYNC'), 250);
+      setTimeout(() => broadcast('FULL_SYNC'), 200);
+      setTimeout(() => broadcast('FULL_SYNC'), 600);
     });
 
     scriptInput.addEventListener('input', () => {
@@ -205,34 +211,33 @@ Use a barra de espaço para iniciar ou pausar a rolagem, e ajuste a velocidade o
       broadcast('FULL_SYNC');
     });
 
-    playBtn.addEventListener('click', () => {
+    function togglePlay() {
       state.playing = !state.playing;
       applyOperatorStyles();
       broadcast('FULL_SYNC');
-    });
+    }
+
+    playBtn.addEventListener('click', togglePlay);
 
     resetBtn.addEventListener('click', () => {
       state.playing = false;
-      setProgressFromOperator(0);
+      setOperatorScrollByProgress(0);
       applyOperatorStyles();
       broadcast('FULL_SYNC');
     });
 
     operatorScroller.addEventListener('scroll', () => {
-      if (state.playing) return;
+      if (isProgrammaticScroll) return;
       const max = getMaxScroll(operatorScroller);
-      const p = max > 0 ? operatorScroller.scrollTop / max : 0;
-      state.progress = p;
-      broadcast('SYNC_PROGRESS', { progress: p });
+      state.progress = max > 0 ? operatorScroller.scrollTop / max : 0;
+      broadcast('SYNC_PROGRESS');
     });
 
     document.addEventListener('keydown', (e) => {
       if (document.activeElement === scriptInput) return;
       if (e.code === 'Space') {
         e.preventDefault();
-        state.playing = !state.playing;
-        applyOperatorStyles();
-        broadcast('FULL_SYNC');
+        togglePlay();
       }
     });
 
@@ -248,10 +253,16 @@ Use a barra de espaço para iniciar ou pausar a rolagem, e ajuste a velocidade o
         const dt = (now - lastTime) / 1000;
         const max = getMaxScroll(operatorScroller);
         if (max > 0) {
-          const nextScroll = Math.min(max, operatorScroller.scrollTop + state.speed * dt);
-          operatorScroller.scrollTop = nextScroll;
-          state.progress = nextScroll / max;
-          broadcast('SYNC_PROGRESS', { progress: state.progress });
+          const nextTop = Math.min(max, operatorScroller.scrollTop + state.speed * dt);
+          isProgrammaticScroll = true;
+          operatorScroller.scrollTop = nextTop;
+          state.progress = nextTop / max;
+          requestAnimationFrame(() => {
+            isProgrammaticScroll = false;
+          });
+
+          broadcast('SYNC_PROGRESS');
+
           if (state.progress >= 1) {
             state.playing = false;
             applyOperatorStyles();
