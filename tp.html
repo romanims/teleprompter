@@ -10,15 +10,15 @@
       margin: 0;
       padding: 0;
       width: 100%;
-      height: 100%;
+      min-height: 100%;
       background: #000000;
       color: #ffffff;
       overflow-y: auto;
       font-family: system-ui, -apple-system, sans-serif;
     }
     .reader-stage {
-      min-height: 100%;
-      padding: 45vh 8vw 55vh 8vw;
+      min-height: 100vh;
+      padding: 40vh 8vw 60vh 8vw;
     }
     .reader-text {
       white-space: pre-wrap;
@@ -40,7 +40,7 @@
     const channel = new BroadcastChannel('tp_sync_channel');
     const readerText = document.getElementById('readerText');
 
-    let currentState = {
+    let state = {
       text: '',
       playing: false,
       speed: 35,
@@ -49,38 +49,64 @@
       progress: 0
     };
 
-    function getMaxScroll() {
-      return Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+    function getScrollEl() {
+      return document.scrollingElement || document.documentElement;
     }
 
-    function applyVisualState(nextState) {
-      currentState = { ...currentState, ...nextState };
-      readerText.textContent = currentState.text || '';
-      readerText.style.fontSize = `${currentState.fontSize || 48}px`;
-      readerText.classList.toggle('mirrored', Boolean(currentState.mirror));
+    function getMaxScroll() {
+      const el = getScrollEl();
+      return Math.max(0, el.scrollHeight - window.innerHeight);
+    }
+
+    function applyVisuals() {
+      readerText.textContent = state.text || '';
+      readerText.style.fontSize = `${state.fontSize || 48}px`;
+      readerText.classList.toggle('mirrored', Boolean(state.mirror));
     }
 
     function applyProgress(progress) {
-      const p = Math.min(1, Math.max(0, Number(progress) || 0));
-      currentState.progress = p;
-      const max = getMaxScroll();
-      window.scrollTo(0, p * max);
+      const clamped = Math.min(1, Math.max(0, Number(progress) || 0));
+      state.progress = clamped;
+      const el = getScrollEl();
+      el.scrollTop = clamped * getMaxScroll();
     }
 
     channel.onmessage = (event) => {
-      const { type, state } = event.data || {};
-      if (!state) return;
+      const { type, state: incoming } = event.data || {};
+      if (!incoming) return;
 
       if (type === 'FULL_SYNC') {
-        applyVisualState(state);
+        state = { ...state, ...incoming };
+        applyVisuals();
         requestAnimationFrame(() => applyProgress(state.progress));
-      } else if (type === 'SYNC_PROGRESS') {
-        currentState.playing = Boolean(state.playing);
-        currentState.speed = Number(state.speed) || 0;
-        applyProgress(state.progress);
+      } else if (type === 'SEEK_SYNC') {
+        state.playing = Boolean(incoming.playing);
+        state.speed = Number(incoming.speed) || 0;
+        applyProgress(incoming.progress);
       }
     };
 
+    let lastTime = null;
+    function tick(now) {
+      if (lastTime !== null && state.playing) {
+        const dt = (now - lastTime) / 1000;
+        const max = getMaxScroll();
+        const el = getScrollEl();
+        if (max > 0) {
+          const nextTop = Math.min(max, el.scrollTop + state.speed * dt);
+          el.scrollTop = nextTop;
+          state.progress = nextTop / max;
+          if (state.progress >= 1) {
+            state.playing = false;
+          }
+        }
+      }
+      lastTime = now;
+      requestAnimationFrame(tick);
+    }
+
+    applyVisuals();
+    requestAnimationFrame(tick);
     channel.postMessage({ type: 'REQUEST_SYNC' });
   </script>
 </body>
