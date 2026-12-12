@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TP Operador</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, sans-serif;
+      background: #121316;
+      color: #f3f4f6;
+      display: grid;
+      grid-template-rows: auto 1fr;
+      height: 100vh;
+    }
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+      padding: 12px 16px;
+      background: #1b1d22;
+      border-bottom: 1px solid #2c2f38;
+    }
+    button, input[type="range"] {
+      accent-color: #3b82f6;
+    }
+    button {
+      background: #282c36;
+      color: #fff;
+      border: 1px solid #3c414f;
+      border-radius: 6px;
+      padding: 7px 12px;
+      cursor: pointer;
+      font-size: 13px;
+    }
+    button.primary {
+      background: #2563eb;
+      border-color: #2563eb;
+    }
+    label {
+      font-size: 12px;
+      color: #cbd5e1;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .workspace {
+      display: grid;
+      grid-template-columns: 1fr 1.2fr;
+      gap: 16px;
+      padding: 16px;
+      min-height: 0;
+    }
+    textarea {
+      width: 100%;
+      height: 100%;
+      resize: none;
+      background: #181a1f;
+      color: #f8fafc;
+      border: 1px solid #2c2f38;
+      border-radius: 8px;
+      padding: 14px;
+      font-size: 15px;
+      line-height: 1.5;
+    }
+    .monitor-preview {
+      background: #090a0c;
+      border: 1px solid #2c2f38;
+      border-radius: 8px;
+      padding: 32px;
+      overflow-y: auto;
+      position: relative;
+    }
+    .monitor-text {
+      max-width: 900px;
+      margin: 0 auto;
+      white-space: pre-wrap;
+      font-weight: 600;
+      color: #ffffff;
+    }
+    .marker {
+      position: sticky;
+      top: 40%;
+      height: 2px;
+      background: rgba(59, 130, 246, 0.45);
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+  <div class="toolbar">
+    <button class="primary" id="openTpBtn">Abrir Tela do TP</button>
+    <button id="playBtn">Play / Pause (Espaço)</button>
+    <button id="resetBtn">Voltar ao Topo</button>
+
+    <label>
+      Velocidade: <span id="speedVal">35</span> px/s
+      <input id="speedInput" type="range" min="0" max="160" value="35" />
+    </label>
+
+    <label>
+      Fonte: <span id="fontVal">48</span>px
+      <input id="fontInput" type="range" min="24" max="110" value="48" />
+    </label>
+
+    <label>
+      <input id="mirrorToggle" type="checkbox" checked />
+      Espelhar Tela do TP
+    </label>
+  </div>
+
+  <div class="workspace">
+    <textarea id="scriptInput" placeholder="Cole ou digite seu roteiro aqui...">Olá! Este é o monitor do operador (sem espelhamento).
+
+Na outra janela, o texto aparece espelhado para uso no vidro do teleprompter.
+
+Use a barra de espaço para iniciar ou pausar a rolagem, e ajuste a velocidade ou o tamanho da fonte em tempo real.</textarea>
+
+    <div class="monitor-preview" id="operatorScroller">
+      <div class="marker"></div>
+      <div class="monitor-text" id="operatorText"></div>
+    </div>
+  </div>
+
+  <script>
+    const channel = new BroadcastChannel('tp_sync_channel');
+    let tpWindow = null;
+
+    const scriptInput = document.getElementById('scriptInput');
+    const operatorText = document.getElementById('operatorText');
+    const operatorScroller = document.getElementById('operatorScroller');
+    const openTpBtn = document.getElementById('openTpBtn');
+    const playBtn = document.getElementById('playBtn');
+    const resetBtn = document.getElementById('resetBtn');
+    const speedInput = document.getElementById('speedInput');
+    const fontInput = document.getElementById('fontInput');
+    const mirrorToggle = document.getElementById('mirrorToggle');
+    const speedVal = document.getElementById('speedVal');
+    const fontVal = document.getElementById('fontVal');
+
+    let state = {
+      text: scriptInput.value,
+      playing: false,
+      speed: Number(speedInput.value),
+      fontSize: Number(fontInput.value),
+      mirror: mirrorToggle.checked,
+      progress: 0
+    };
+
+    function applyOperatorStyles() {
+      operatorText.textContent = state.text;
+      operatorText.style.fontSize = `${state.fontSize}px`;
+      operatorText.style.lineHeight = '1.45';
+      speedVal.textContent = state.speed;
+      fontVal.textContent = state.fontSize;
+      playBtn.textContent = state.playing ? 'Pausar (Espaço)' : 'Play (Espaço)';
+    }
+
+    function broadcast(type, extra = {}) {
+      channel.postMessage({ type, state, ...extra });
+    }
+
+    function getMaxScroll(el) {
+      return Math.max(0, el.scrollHeight - el.clientHeight);
+    }
+
+    function setProgressFromOperator(progress) {
+      state.progress = Math.min(1, Math.max(0, progress));
+      operatorScroller.scrollTop = state.progress * getMaxScroll(operatorScroller);
+      broadcast('SYNC_PROGRESS', { progress: state.progress });
+    }
+
+    openTpBtn.addEventListener('click', () => {
+      if (!tpWindow || tpWindow.closed) {
+        tpWindow = window.open('tp.html', 'TeleprompterReader', 'width=1024,height=768');
+      } else {
+        tpWindow.focus();
+      }
+      setTimeout(() => broadcast('FULL_SYNC'), 250);
+    });
+
+    scriptInput.addEventListener('input', () => {
+      state.text = scriptInput.value;
+      applyOperatorStyles();
+      broadcast('FULL_SYNC');
+    });
+
+    speedInput.addEventListener('input', () => {
+      state.speed = Number(speedInput.value);
+      applyOperatorStyles();
+      broadcast('FULL_SYNC');
+    });
+
+    fontInput.addEventListener('input', () => {
+      state.fontSize = Number(fontInput.value);
+      applyOperatorStyles();
+      broadcast('FULL_SYNC');
+    });
+
+    mirrorToggle.addEventListener('change', () => {
+      state.mirror = mirrorToggle.checked;
+      broadcast('FULL_SYNC');
+    });
+
+    playBtn.addEventListener('click', () => {
+      state.playing = !state.playing;
+      applyOperatorStyles();
+      broadcast('FULL_SYNC');
+    });
+
+    resetBtn.addEventListener('click', () => {
+      state.playing = false;
+      setProgressFromOperator(0);
+      applyOperatorStyles();
+      broadcast('FULL_SYNC');
+    });
+
+    operatorScroller.addEventListener('scroll', () => {
+      if (state.playing) return;
+      const max = getMaxScroll(operatorScroller);
+      const p = max > 0 ? operatorScroller.scrollTop / max : 0;
+      state.progress = p;
+      broadcast('SYNC_PROGRESS', { progress: p });
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if (document.activeElement === scriptInput) return;
+      if (e.code === 'Space') {
+        e.preventDefault();
+        state.playing = !state.playing;
+        applyOperatorStyles();
+        broadcast('FULL_SYNC');
+      }
+    });
+
+    channel.onmessage = (event) => {
+      if (event.data?.type === 'REQUEST_SYNC') {
+        broadcast('FULL_SYNC');
+      }
+    };
+
+    let lastTime = null;
+    function tick(now) {
+      if (lastTime !== null && state.playing) {
+        const dt = (now - lastTime) / 1000;
+        const max = getMaxScroll(operatorScroller);
+        if (max > 0) {
+          const nextScroll = Math.min(max, operatorScroller.scrollTop + state.speed * dt);
+          operatorScroller.scrollTop = nextScroll;
+          state.progress = nextScroll / max;
+          broadcast('SYNC_PROGRESS', { progress: state.progress });
+          if (state.progress >= 1) {
+            state.playing = false;
+            applyOperatorStyles();
+            broadcast('FULL_SYNC');
+          }
+        }
+      }
+      lastTime = now;
+      requestAnimationFrame(tick);
+    }
+
+    applyOperatorStyles();
+    requestAnimationFrame(tick);
+  </script>
+</body>
+</html>
