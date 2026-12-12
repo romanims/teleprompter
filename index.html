@@ -47,6 +47,12 @@
       align-items: center;
       gap: 6px;
     }
+    .status {
+      margin-left: auto;
+      font-size: 12px;
+      color: #94a3b8;
+      font-variant-numeric: tabular-nums;
+    }
     .workspace {
       display: grid;
       grid-template-columns: 1fr 1.2fr;
@@ -70,9 +76,16 @@
       background: #090a0c;
       border: 1px solid #2c2f38;
       border-radius: 8px;
-      padding: 32px;
+      padding: 24px 32px;
       overflow-y: auto;
       position: relative;
+      height: 100%;
+    }
+    .monitor-spacer-top {
+      height: 35vh;
+    }
+    .monitor-spacer-bottom {
+      height: 55vh;
     }
     .monitor-text {
       max-width: 900px;
@@ -85,8 +98,9 @@
       position: sticky;
       top: 40%;
       height: 2px;
-      background: rgba(59, 130, 246, 0.45);
+      background: rgba(59, 130, 246, 0.55);
       pointer-events: none;
+      z-index: 2;
     }
   </style>
 </head>
@@ -98,7 +112,7 @@
 
     <label>
       Velocidade: <span id="speedVal">35</span> px/s
-      <input id="speedInput" type="range" min="0" max="160" value="35" />
+      <input id="speedInput" type="range" min="0" max="180" value="35" />
     </label>
 
     <label>
@@ -110,6 +124,8 @@
       <input id="mirrorToggle" type="checkbox" checked />
       Espelhar Tela do TP
     </label>
+
+    <span class="status" id="statusInfo">0% | scroll: 0/0</span>
   </div>
 
   <div class="workspace">
@@ -117,18 +133,22 @@
 
 Na outra janela, o texto aparece espelhado para uso no vidro do teleprompter.
 
-Use a barra de espaço para iniciar ou pausar a rolagem, e ajuste a velocidade ou o tamanho da fonte em tempo real.</textarea>
+Use a barra de espaço para iniciar ou pausar a rolagem, e ajuste a velocidade ou o tamanho da fonte em tempo real.
+
+Continue escrevendo ou colando um texto maior para testar a rolagem contínua entre as duas janelas.</textarea>
 
     <div class="monitor-preview" id="operatorScroller">
       <div class="marker"></div>
+      <div class="monitor-spacer-top"></div>
       <div class="monitor-text" id="operatorText"></div>
+      <div class="monitor-spacer-bottom"></div>
     </div>
   </div>
 
   <script>
     const channel = new BroadcastChannel('tp_sync_channel');
     let tpWindow = null;
-    let isProgrammaticScroll = false;
+    let ignoreNextScrollEvent = false;
 
     const scriptInput = document.getElementById('scriptInput');
     const operatorText = document.getElementById('operatorText');
@@ -141,6 +161,7 @@ Use a barra de espaço para iniciar ou pausar a rolagem, e ajuste a velocidade o
     const mirrorToggle = document.getElementById('mirrorToggle');
     const speedVal = document.getElementById('speedVal');
     const fontVal = document.getElementById('fontVal');
+    const statusInfo = document.getElementById('statusInfo');
 
     let state = {
       text: scriptInput.value,
@@ -148,8 +169,20 @@ Use a barra de espaço para iniciar ou pausar a rolagem, e ajuste a velocidade o
       speed: Number(speedInput.value),
       fontSize: Number(fontInput.value),
       mirror: mirrorToggle.checked,
-      progress: 0
+      progress: 0,
+      updatedAt: performance.now()
     };
+
+    function getMaxScroll() {
+      return Math.max(0, operatorScroller.scrollHeight - operatorScroller.clientHeight);
+    }
+
+    function updateStatus() {
+      const max = getMaxScroll();
+      const cur = Math.round(operatorScroller.scrollTop);
+      const pct = Math.round(state.progress * 100);
+      statusInfo.textContent = `${pct}% | scroll: ${cur}/${Math.round(max)}`;
+    }
 
     function applyOperatorStyles() {
       operatorText.textContent = state.text;
@@ -158,24 +191,24 @@ Use a barra de espaço para iniciar ou pausar a rolagem, e ajuste a velocidade o
       speedVal.textContent = state.speed;
       fontVal.textContent = state.fontSize;
       playBtn.textContent = state.playing ? 'Pausar (Espaço)' : 'Play (Espaço)';
+      updateStatus();
+    }
+
+    function setScrollByProgress(progress) {
+      const clamped = Math.min(1, Math.max(0, progress));
+      state.progress = clamped;
+      const max = getMaxScroll();
+      ignoreNextScrollEvent = true;
+      operatorScroller.scrollTop = clamped * max;
+      setTimeout(() => {
+        ignoreNextScrollEvent = false;
+      }, 0);
+      updateStatus();
     }
 
     function broadcast(type) {
+      state.updatedAt = performance.now();
       channel.postMessage({ type, state: { ...state } });
-    }
-
-    function getMaxScroll(el) {
-      return Math.max(0, el.scrollHeight - el.clientHeight);
-    }
-
-    function setOperatorScrollByProgress(progress) {
-      const clamped = Math.min(1, Math.max(0, progress));
-      state.progress = clamped;
-      isProgrammaticScroll = true;
-      operatorScroller.scrollTop = clamped * getMaxScroll(operatorScroller);
-      requestAnimationFrame(() => {
-        isProgrammaticScroll = false;
-      });
     }
 
     openTpBtn.addEventListener('click', () => {
@@ -184,13 +217,14 @@ Use a barra de espaço para iniciar ou pausar a rolagem, e ajuste a velocidade o
       } else {
         tpWindow.focus();
       }
-      setTimeout(() => broadcast('FULL_SYNC'), 200);
-      setTimeout(() => broadcast('FULL_SYNC'), 600);
+      setTimeout(() => broadcast('FULL_SYNC'), 250);
+      setTimeout(() => broadcast('FULL_SYNC'), 700);
     });
 
     scriptInput.addEventListener('input', () => {
       state.text = scriptInput.value;
       applyOperatorStyles();
+      setScrollByProgress(state.progress);
       broadcast('FULL_SYNC');
     });
 
@@ -203,6 +237,7 @@ Use a barra de espaço para iniciar ou pausar a rolagem, e ajuste a velocidade o
     fontInput.addEventListener('input', () => {
       state.fontSize = Number(fontInput.value);
       applyOperatorStyles();
+      setScrollByProgress(state.progress);
       broadcast('FULL_SYNC');
     });
 
@@ -221,16 +256,17 @@ Use a barra de espaço para iniciar ou pausar a rolagem, e ajuste a velocidade o
 
     resetBtn.addEventListener('click', () => {
       state.playing = false;
-      setOperatorScrollByProgress(0);
+      setScrollByProgress(0);
       applyOperatorStyles();
       broadcast('FULL_SYNC');
     });
 
     operatorScroller.addEventListener('scroll', () => {
-      if (isProgrammaticScroll) return;
-      const max = getMaxScroll(operatorScroller);
+      if (ignoreNextScrollEvent) return;
+      const max = getMaxScroll();
       state.progress = max > 0 ? operatorScroller.scrollTop / max : 0;
-      broadcast('SYNC_PROGRESS');
+      updateStatus();
+      broadcast('SEEK_SYNC');
     });
 
     document.addEventListener('keydown', (e) => {
@@ -251,17 +287,17 @@ Use a barra de espaço para iniciar ou pausar a rolagem, e ajuste a velocidade o
     function tick(now) {
       if (lastTime !== null && state.playing) {
         const dt = (now - lastTime) / 1000;
-        const max = getMaxScroll(operatorScroller);
+        const max = getMaxScroll();
         if (max > 0) {
           const nextTop = Math.min(max, operatorScroller.scrollTop + state.speed * dt);
-          isProgrammaticScroll = true;
+          ignoreNextScrollEvent = true;
           operatorScroller.scrollTop = nextTop;
-          state.progress = nextTop / max;
-          requestAnimationFrame(() => {
-            isProgrammaticScroll = false;
-          });
+          setTimeout(() => {
+            ignoreNextScrollEvent = false;
+          }, 0);
 
-          broadcast('SYNC_PROGRESS');
+          state.progress = nextTop / max;
+          updateStatus();
 
           if (state.progress >= 1) {
             state.playing = false;
