@@ -97,17 +97,16 @@
     .marker {
       position: sticky;
       top: 40%;
-      height: 3px;
-      background: rgba(239, 68, 68, 0.9);
-      box-shadow: 0 0 10px rgba(239, 68, 68, 0.75);
+      height: 4px;
+      background: #ff2a2a;
+      box-shadow: 0 0 12px rgba(255, 42, 42, 0.9);
       pointer-events: none;
-      z-index: 2;
+      z-index: 20;
     }
     .hint {
       font-size: 11px;
       color: #94a3b8;
     }
-    /* Menu de contexto customizado */
     .context-menu {
       position: fixed;
       z-index: 9999;
@@ -166,11 +165,6 @@
       Espelhar Tela do TP
     </label>
 
-    <label title="Se marcado, dar duplo clique no texto já inicia a rolagem">
-      <input id="playOnJumpToggle" type="checkbox" />
-      Play ao pular
-    </label>
-
     <span class="hint">Botão direito no editor para pular ao trecho</span>
     <span class="status" id="statusInfo">0% | scroll: 0/0</span>
   </div>
@@ -185,14 +179,13 @@ Se precisar editar uma frase no meio da gravação, corrija o texto aqui à esqu
 Assim você evita voltar por engano e retoma a gravação exatamente daquela linha.</textarea>
 
     <div class="monitor-preview" id="operatorScroller">
-      <div class="marker"></div>
+      <div class="marker" aria-hidden="true"></div>
       <div class="monitor-spacer-top" id="spacerTop"></div>
       <div class="monitor-text" id="operatorText"></div>
       <div class="monitor-spacer-bottom"></div>
     </div>
   </div>
 
-  <!-- Menu de contexto customizado -->
   <div class="context-menu" id="editorContextMenu" role="menu">
     <button type="button" class="context-item" id="jumpToCursorBtn">
       <span>Ir para este ponto nos TPs</span>
@@ -221,7 +214,6 @@ Assim você evita voltar por engano e retoma a gravação exatamente daquela lin
     const speedInput = document.getElementById('speedInput');
     const fontInput = document.getElementById('fontInput');
     const mirrorToggle = document.getElementById('mirrorToggle');
-    const playOnJumpToggle = document.getElementById('playOnJumpToggle');
     const speedVal = document.getElementById('speedVal');
     const fontVal = document.getElementById('fontVal');
     const statusInfo = document.getElementById('statusInfo');
