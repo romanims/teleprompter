@@ -39,6 +39,7 @@
   <script>
     const channel = new BroadcastChannel('tp_sync_channel');
     const readerText = document.getElementById('readerText');
+    let lastSeq = 0;
 
     let state = {
       text: '',
@@ -72,8 +73,12 @@
     }
 
     channel.onmessage = (event) => {
-      const { type, state: incoming } = event.data || {};
+      const { type, seq, state: incoming } = event.data || {};
       if (!incoming) return;
+      if (typeof seq === 'number') {
+        if (seq < lastSeq) return;
+        lastSeq = seq;
+      }
 
       if (type === 'FULL_SYNC') {
         state = { ...state, ...incoming };
