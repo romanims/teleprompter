@@ -112,7 +112,7 @@
 
     <label>
       Velocidade: <span id="speedVal">35</span> px/s
-      <input id="speedInput" type="range" min="0" max="180" value="35" />
+      <input id="speedInput" type="range" min="0" max="220" value="35" />
     </label>
 
     <label>
@@ -133,9 +133,9 @@
 
 Na outra janela, o texto aparece espelhado para uso no vidro do teleprompter.
 
-Use a barra de espaço para iniciar ou pausar a rolagem, e ajuste a velocidade ou o tamanho da fonte em tempo real.
+Tudo o que você fizer aqui — play, pause, acelerar, voltar ao topo ou rolar com o mouse — deve aparecer na tela do leitor.
 
-Continue escrevendo ou colando um texto maior para testar a rolagem contínua entre as duas janelas.</textarea>
+Cole um texto longo aqui para testar bem a rolagem para frente, para trás e em diferentes velocidades.</textarea>
 
     <div class="monitor-preview" id="operatorScroller">
       <div class="marker"></div>
@@ -148,7 +148,7 @@ Continue escrevendo ou colando um texto maior para testar a rolagem contínua en
   <script>
     const channel = new BroadcastChannel('tp_sync_channel');
     let tpWindow = null;
-    let ignoreNextScrollEvent = false;
+    let ignoreScrollUntil = 0;
     let syncSeq = 0;
 
     const scriptInput = document.getElementById('scriptInput');
@@ -194,19 +194,18 @@ Continue escrevendo ou colando um texto maior para testar a rolagem contínua en
       updateStatus();
     }
 
-    function setScrollByProgress(progress) {
-      const clamped = Math.min(1, Math.max(0, progress));
-      state.progress = clamped;
+    function setOperatorScrollTop(nextTop, markProgrammatic = true) {
       const max = getMaxScroll();
-      ignoreNextScrollEvent = true;
-      operatorScroller.scrollTop = clamped * max;
-      requestAnimationFrame(() => {
-        ignoreNextScrollEvent = false;
-      });
+      const clampedTop = Math.min(max, Math.max(0, nextTop));
+      if (markProgrammatic) {
+        ignoreScrollUntil = performance.now() + 80;
+      }
+      operatorScroller.scrollTop = clampedTop;
+      state.progress = max > 0 ? clampedTop / max : 0;
       updateStatus();
     }
 
-    function broadcast(type) {
+    function broadcast(type = 'SYNC_STATE') {
       syncSeq += 1;
       channel.postMessage({
         type,
@@ -221,57 +220,57 @@ Continue escrevendo ou colando um texto maior para testar a rolagem contínua en
       } else {
         tpWindow.focus();
       }
-      setTimeout(() => broadcast('FULL_SYNC'), 250);
-      setTimeout(() => broadcast('FULL_SYNC'), 700);
+      setTimeout(() => broadcast('FULL_SYNC'), 200);
+      setTimeout(() => broadcast('FULL_SYNC'), 600);
     });
 
     scriptInput.addEventListener('input', () => {
       state.text = scriptInput.value;
       applyOperatorStyles();
-      setScrollByProgress(state.progress);
+      setOperatorScrollTop(state.progress * getMaxScroll(), true);
       broadcast('FULL_SYNC');
     });
 
     speedInput.addEventListener('input', () => {
       state.speed = Number(speedInput.value);
       applyOperatorStyles();
-      broadcast('FULL_SYNC');
+      broadcast('SYNC_STATE');
     });
 
     fontInput.addEventListener('input', () => {
       state.fontSize = Number(fontInput.value);
       applyOperatorStyles();
-      setScrollByProgress(state.progress);
+      setOperatorScrollTop(state.progress * getMaxScroll(), true);
       broadcast('FULL_SYNC');
     });
 
     mirrorToggle.addEventListener('change', () => {
       state.mirror = mirrorToggle.checked;
-      broadcast('FULL_SYNC');
+      broadcast('SYNC_STATE');
     });
 
     function togglePlay() {
       state.playing = !state.playing;
       applyOperatorStyles();
-      broadcast('FULL_SYNC');
+      broadcast('SYNC_STATE');
     }
 
     playBtn.addEventListener('click', togglePlay);
 
     resetBtn.addEventListener('click', () => {
       state.playing = false;
-      setScrollByProgress(0);
       applyOperatorStyles();
+      setOperatorScrollTop(0, true);
       broadcast('FULL_SYNC');
     });
 
     operatorScroller.addEventListener('scroll', () => {
-      if (ignoreNextScrollEvent) return;
+      if (performance.now() < ignoreScrollUntil) return;
       const max = getMaxScroll();
       state.progress = max > 0 ? operatorScroller.scrollTop / max : 0;
       updateStatus();
-      broadcast('SEEK_SYNC');
-    });
+      broadcast('SYNC_STATE');
+    }, { passive: true });
 
     document.addEventListener('keydown', (e) => {
       if (document.activeElement === scriptInput) return;
@@ -288,20 +287,20 @@ Continue escrevendo ou colando um texto maior para testar a rolagem contínua en
     };
 
     let lastTime = null;
+    let lastBroadcastTime = 0;
+
     function tick(now) {
       if (lastTime !== null && state.playing) {
         const dt = (now - lastTime) / 1000;
         const max = getMaxScroll();
         if (max > 0) {
           const nextTop = Math.min(max, operatorScroller.scrollTop + state.speed * dt);
-          ignoreNextScrollEvent = true;
-          operatorScroller.scrollTop = nextTop;
-          requestAnimationFrame(() => {
-            ignoreNextScrollEvent = false;
-          });
+          setOperatorScrollTop(nextTop, true);
 
-          state.progress = nextTop / max;
-          updateStatus();
+          if (now - lastBroadcastTime >= 30) {
+            broadcast('SYNC_STATE');
+            lastBroadcastTime = now;
+          }
 
           if (state.progress >= 1) {
             state.playing = false;
